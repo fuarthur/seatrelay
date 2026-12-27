@@ -1,0 +1,11 @@
+/seatrelay
+/seatrelay.exe
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+coverage.*
+.DS_Store
+/checks/node_modules/

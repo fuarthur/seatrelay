@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SeatRelay | Office hours</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/board.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <div class="brand">
+        <svg width="38" height="32" viewBox="0 0 38 32" fill="none" aria-hidden="true">
+          <path fill="#ffd96b" d="M1 5Q1 1 5 1H30Q34 1 34 5V20H1Z" transform="rotate(-8 17 10)"/>
+          <path fill="#006357" d="M3 12Q3 8 7 8H33Q37 8 37 12V16A4 4 0 0 0 37 24V27Q37 31 33 31H7Q3 31 3 27V24A4 4 0 0 0 3 16Z"/>
+          <path stroke="white" stroke-dasharray="2 2" stroke-width="1.5" d="M26 10V29"/>
+          <path stroke="white" stroke-width="2" stroke-linecap="round" d="M11 17H20M11 22H17"/>
+        </svg>
+        SeatRelay
+      </div>
+      <span class="tagline">Office hours</span>
+      <button id="refresh" class="text">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M16 7a7 7 0 1 0 .6 5M12 7h5V2"/>
+        </svg>Refresh
+      </button>
+      <button id="new" class="solid"><span aria-hidden="true">+</span> New session</button>
+    </div>
+  </header>
+  <main>
+    <div class="title">
+      <h1 id="heading">Opening the board…</h1>
+      <select id="picker" aria-label="Switch session" hidden></select>
+    </div>
+    <div id="feedback" role="status" aria-live="polite"></div>
+    <div id="warning" role="alert"></div>
+    <button id="retry" class="solid" hidden>Retry the same request</button>
+    <div id="empty" hidden>
+      <p>Open a new session and choose how many seats to offer. When the seats fill, each new arrival joins the waitlist.</p>
+    </div>
+    <div id="board" hidden>
+      <aside>
+        <div class="ticket">
+          <div class="availability">
+            <div id="seats" aria-hidden="true"></div>
+            <h2 id="availability"></h2>
+            <p id="next"></p>
+          </div>
+          <form id="join">
+            <label for="alias">Your alias</label>
+            <input id="alias" autocomplete="off" required maxlength="24" placeholder="e.g. Clover" aria-describedby="alias-help">
+            <span id="alias-help">Start with a letter. Use up to 24 English letters, digits, hyphens or underscores.</span>
+            <button id="enter" class="gold">Take a seat</button>
+          </form>
+        </div>
+        <p class="privacy">Local demo. Use made-up aliases. Anyone on this device can manage tickets.</p>
+      </aside>
+      <section class="roster" aria-label="Session roster">
+        <div class="label"><h2>Seated</h2><span id="taken"></span></div>
+        <ul id="seated"></ul>
+        <p id="open"></p>
+        <div class="label waiting"><h2>Waitlist</h2><span id="count"></span></div>
+        <ol id="waiting"></ol>
+        <p id="no-wait">No one is waiting.</p>
+      </section>
+    </div>
+  </main>
+  <dialog id="create" aria-labelledby="session-label">
+    <form id="session-form">
+      <h2 id="session-label">New session</h2>
+      <label for="title">Topic</label>
+      <input id="title" required maxlength="80" autocomplete="off" placeholder="e.g. Graph traversal clinic" autofocus>
+      <label for="capacity">Seats</label>
+      <input id="capacity" type="number" value="3" required min="1" max="100">
+      <div class="buttons">
+        <button type="button" class="text" data-close>Cancel</button>
+        <button class="solid">Open session</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p>Rejoining puts this alias at the back of the line.</p>
+    <div class="buttons">
+      <button class="text" data-close autofocus>Keep ticket</button>
+      <button class="solid" id="release">Cancel ticket</button>
+    </div>
+  </dialog>
+</body>
+</html>
