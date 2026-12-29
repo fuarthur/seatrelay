@@ -119,3 +119,7 @@ Keys apply to the whole database and match `[A-Za-z0-9._:-]{1,96}`. The server c
 | 409 `key_conflict` | This key belongs to another request. The original receipt stays intact. |
 | 503 `busy` | Wait for the indicated retry delay and send the same request and key. |
 | Lost response or 500 | Check the local service, then retry with the same key. |
+
+## Publish the demo
+
+Run the **Publish SeatRelay demo** workflow on a tested `main` commit. The build publishes only the static files in `dist/` and the link preview image. A push runs the checks without replacing the live site.
