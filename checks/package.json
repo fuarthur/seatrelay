@@ -1,9 +1,13 @@
 {
   "name": "seatrelay-browser-checks",
   "private": true,
-  "scripts": { "test": "node --test desk.test.cjs" },
+  "scripts": {
+    "build": "node build.cjs",
+    "test": "node build.cjs && node --test desk.test.cjs parity.test.cjs site.test.cjs"
+  },
   "devDependencies": {
     "axe-core": "4.11.0",
-    "playwright": "1.62.1"
+    "playwright": "1.62.1",
+    "sql.js": "1.17.0"
   }
 }

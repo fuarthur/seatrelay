@@ -1,6 +1,19 @@
 # SeatRelay
 
-SeatRelay runs a local office-hours queue. A student takes an open seat or joins the waitlist. When someone releases a seat, the first person waiting gets it. The server keeps the original receipt so a browser can retry after losing a response.
+[Open the live demo](https://fuarthur.github.io/seatrelay/)
+
+SeatRelay gives the next available office hours seat to the first person waiting. Each reservation has a receipt. If the reply gets lost, the same request can retrieve its receipt without issuing another ticket.
+
+## Try a lost reply
+
+1. Open the [browser demo](https://fuarthur.github.io/seatrelay/) and select **Simulate a lost reply**. The desk saves a request for Clover, then discards the response.
+2. Open **Inspect request**. Check the request ID and Clover’s ticket in the roster.
+3. Select **Retry the same request**. Two attempts produce one ticket. The request ID stays the same.
+4. Release Finch’s seat and confirm with **Cancel ticket**. Indigo moves up. Select **Replay receipt** to compare Clover’s original decision with the current waitlist position.
+
+The demo runs [SQLite in WebAssembly](https://github.com/sql-js/sql.js) in this tab. It sends no queue data to a server. Each tab has its own in-memory database. Reload or select **Reset demo** to start over. Use fictional aliases.
+
+The browser demonstration simulates the missing response. The [Go service](queue.go) handles concurrent HTTP clients and keeps the board on disk. Both implementations use [the same SQL](sql/).
 
 <details>
 <summary>See the sample queue</summary>
@@ -9,7 +22,7 @@ SeatRelay runs a local office-hours queue. A student takes an open seat or joins
 
 </details>
 
-## Try the handoff
+## Run the Go server
 
 Install Go 1.25 or newer and a C compiler for the SQLite driver. On macOS, the Xcode Command Line Tools supply the compiler. The Go binary includes the browser interface.
 
@@ -39,14 +52,29 @@ The last test starts two HTTP servers with separate connections to one database.
 
 Other tests cover duplicate aliases, a locked writer, lost receipts, overlapping starts, and retries across restarts. One test forces SQLite to reject a receipt and checks that the roster stays unchanged.
 
-The [browser test](checks/desk.test.cjs) launches two Go processes against a fresh database. It checks desktop and phone layouts in separate Chromium contexts, runs selected axe accessibility checks, and drops a response after the booking commits. It verifies the retry uses the original request key and creates no extra ticket. Use Node.js 22 or newer for this optional check.
+## Build and test the browser demo
+
+Use Node.js 22 or newer. Build from the repository root.
+
+```sh
+npm --prefix checks ci --ignore-scripts
+npm --prefix checks run build
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
+```
+
+Open [the browser demo on this machine](http://127.0.0.1:8000/). The static build includes the [sql.js license](site/sql.js-LICENSE.txt), loader, and WebAssembly binary. Serve the files over HTTP or HTTPS. The [build script](checks/build.cjs) selects the [browser database](site/database.mjs) in place of the [HTTP client](web/transport.js) and bundles the SQL statements.
+
+The full test suite requires Chromium, Go, and the native SQLite build tools. Run these checks after building.
 
 ```sh
 cd checks
-npm ci --ignore-scripts
 npx playwright install chromium
 npm test
 ```
+
+- [Server UI](checks/desk.test.cjs) runs two Go processes against one database. It drops an HTTP response after the booking commits and verifies that the retry creates no extra ticket.
+- [Parity](checks/parity.test.cjs) sends the same 23 requests to both implementations and checks the status, decision, replay flag, and entire roster after each. It also forces a WebAssembly receipt write to fail and checks that the roster rolls back.
+- [Static site](checks/site.test.cjs) serves the build under `/seatrelay/` and exercises it in two tabs with the network disconnected after loading. It checks handoffs, replay after rejoining, session switching, reset, and recovery from a failed WebAssembly download. The browser tests also check for overflow and run selected axe accessibility rules.
 
 ## How the queue works
 
@@ -91,3 +119,7 @@ Keys apply to the whole database and match `[A-Za-z0-9._:-]{1,96}`. The server c
 | 409 `key_conflict` | This key belongs to another request. The original receipt stays intact. |
 | 503 `busy` | Wait for the indicated retry delay and send the same request and key. |
 | Lost response or 500 | Check the local service, then retry with the same key. |
+
+## Publish the demo
+
+Run the **Publish SeatRelay demo** workflow on a tested `main` commit. The build publishes only the static files in `dist/` and the link preview image. A push runs the checks without replacing the live site.

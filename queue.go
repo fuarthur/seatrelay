@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -48,26 +49,30 @@ type cancel struct {
 	TicketID  int64 `json:"ticketId"`
 }
 
-const schema = `
-CREATE TABLE IF NOT EXISTS sessions (
-    id INTEGER PRIMARY KEY,
-    title TEXT NOT NULL CHECK (length(title) BETWEEN 1 AND 80),
-    capacity INTEGER NOT NULL CHECK (capacity BETWEEN 1 AND 100)
-) STRICT;
-
-CREATE TABLE IF NOT EXISTS tickets (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id INTEGER NOT NULL REFERENCES sessions(id),
-    alias TEXT NOT NULL COLLATE NOCASE,
-    UNIQUE (session_id, alias)
-) STRICT;
-CREATE INDEX IF NOT EXISTS queue_order ON tickets(session_id, id);
-
-CREATE TABLE IF NOT EXISTS receipts (
-    key TEXT PRIMARY KEY,
-    request BLOB NOT NULL,
-    decision BLOB NOT NULL
-) STRICT;`
+var (
+	//go:embed sql/board.sql
+	boardSQL string
+	//go:embed sql/currentTicket.sql
+	currentTicketSQL string
+	//go:embed sql/firstWaiting.sql
+	firstWaitingSQL string
+	//go:embed sql/hasRoom.sql
+	hasRoomSQL string
+	//go:embed sql/joinLine.sql
+	joinLineSQL string
+	//go:embed sql/newSession.sql
+	newSessionSQL string
+	//go:embed sql/readReceipt.sql
+	readReceiptSQL string
+	//go:embed sql/removeTicket.sql
+	removeTicketSQL string
+	//go:embed sql/saveReceipt.sql
+	saveReceiptSQL string
+	//go:embed sql/schema.sql
+	schemaSQL string
+	//go:embed sql/seed.sql
+	seedSQL string
+)
 
 func openDB(filename string, demo bool) (*sql.DB, error) {
 	path, err := filepath.Abs(filename)
@@ -95,7 +100,7 @@ func initialize(db *sql.DB, demo bool) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(schema); err != nil {
+	if _, err := tx.Exec(schemaSQL); err != nil {
 		return err
 	}
 	if demo {
@@ -104,10 +109,7 @@ func initialize(db *sql.DB, demo bool) error {
 			return err
 		}
 		if empty {
-			if _, err := tx.Exec(`
-                INSERT INTO sessions(id, title, capacity) VALUES (1, 'Graph traversal clinic', 3);
-                INSERT INTO tickets(session_id, alias) VALUES
-                    (1,'Finch'),(1,'Maple'),(1,'Rowan'),(1,'Indigo'),(1,'Reed');`); err != nil {
+			if _, err := tx.Exec(seedSQL); err != nil {
 				return err
 			}
 		}
@@ -116,10 +118,7 @@ func initialize(db *sql.DB, demo bool) error {
 }
 
 func readBoard(ctx context.Context, db *sql.DB) ([]session, error) {
-	rows, err := db.QueryContext(ctx, `
-        SELECT s.id, s.title, s.capacity, coalesce(t.id,0), coalesce(t.alias,'')
-        FROM sessions AS s LEFT JOIN tickets AS t ON t.session_id = s.id
-        ORDER BY s.id DESC, t.id`)
+	rows, err := db.QueryContext(ctx, boardSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +159,7 @@ func decide(ctx context.Context, db *sql.DB, key string, op action) (decision, b
 	defer tx.Rollback()
 
 	var request, record []byte
-	err = tx.QueryRowContext(ctx, "SELECT request, decision FROM receipts WHERE key = ?", key).Scan(&request, &record)
+	err = tx.QueryRowContext(ctx, readReceiptSQL, key).Scan(&request, &record)
 	if err == nil {
 		if string(request) != string(payload) {
 			return decision{Outcome: "key_conflict"}, false, nil
@@ -180,7 +179,7 @@ func decide(ctx context.Context, db *sql.DB, key string, op action) (decision, b
 	if err != nil {
 		return decision{}, false, err
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO receipts(key, request, decision) VALUES (?, ?, ?)", key, payload, record); err != nil {
+	if _, err := tx.ExecContext(ctx, saveReceiptSQL, key, payload, record); err != nil {
 		return decision{}, false, err
 	}
 	return d, false, tx.Commit()
@@ -188,15 +187,13 @@ func decide(ctx context.Context, db *sql.DB, key string, op action) (decision, b
 
 func (c createSession) apply(ctx context.Context, tx *sql.Tx) (decision, error) {
 	d := decision{Outcome: "created"}
-	err := tx.QueryRowContext(ctx, "INSERT INTO sessions(title, capacity) VALUES (?, ?) RETURNING id", c.Title, c.Capacity).Scan(&d.SessionID)
+	err := tx.QueryRowContext(ctx, newSessionSQL, c.Title, c.Capacity).Scan(&d.SessionID)
 	return d, err
 }
 
 func (r reserve) apply(ctx context.Context, tx *sql.Tx) (decision, error) {
 	var available bool
-	err := tx.QueryRowContext(ctx, `
-        SELECT capacity > (SELECT count(*) FROM tickets WHERE session_id = sessions.id)
-        FROM sessions WHERE id = ?`, r.SessionID).Scan(&available)
+	err := tx.QueryRowContext(ctx, hasRoomSQL, r.SessionID).Scan(&available)
 	if errors.Is(err, sql.ErrNoRows) {
 		return decision{Outcome: "session_not_found"}, nil
 	}
@@ -204,9 +201,7 @@ func (r reserve) apply(ctx context.Context, tx *sql.Tx) (decision, error) {
 		return decision{}, err
 	}
 	item := ticket{Alias: r.Alias}
-	err = tx.QueryRowContext(ctx, `
-        INSERT INTO tickets(session_id, alias) VALUES (?, ?)
-        ON CONFLICT(session_id, alias) DO NOTHING RETURNING id`, r.SessionID, r.Alias).Scan(&item.ID)
+	err = tx.QueryRowContext(ctx, joinLineSQL, r.SessionID, r.Alias).Scan(&item.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return decision{Outcome: "already_joined"}, nil
 	}
@@ -223,9 +218,7 @@ func (r reserve) apply(ctx context.Context, tx *sql.Tx) (decision, error) {
 func (c cancel) apply(ctx context.Context, tx *sql.Tx) (decision, error) {
 	withdrawn := ticket{ID: c.TicketID}
 	var capacity int
-	err := tx.QueryRowContext(ctx, `
-        SELECT t.alias, s.capacity FROM tickets t JOIN sessions s ON s.id=t.session_id
-        WHERE t.session_id=? AND t.id=?`, c.SessionID, c.TicketID).Scan(&withdrawn.Alias, &capacity)
+	err := tx.QueryRowContext(ctx, currentTicketSQL, c.SessionID, c.TicketID).Scan(&withdrawn.Alias, &capacity)
 	if errors.Is(err, sql.ErrNoRows) {
 		return decision{Outcome: "ticket_not_found"}, nil
 	}
@@ -235,8 +228,7 @@ func (c cancel) apply(ctx context.Context, tx *sql.Tx) (decision, error) {
 
 	d := decision{Outcome: "cancelled", SessionID: c.SessionID, Ticket: &withdrawn}
 	var firstWaiting ticket
-	err = tx.QueryRowContext(ctx, `
-        SELECT id, alias FROM tickets WHERE session_id = ? ORDER BY id LIMIT 1 OFFSET ?`,
+	err = tx.QueryRowContext(ctx, firstWaitingSQL,
 		c.SessionID, capacity).Scan(&firstWaiting.ID, &firstWaiting.Alias)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return decision{}, err
@@ -244,6 +236,6 @@ func (c cancel) apply(ctx context.Context, tx *sql.Tx) (decision, error) {
 	if firstWaiting.ID > withdrawn.ID {
 		d.Promoted = &firstWaiting
 	}
-	_, err = tx.ExecContext(ctx, "DELETE FROM tickets WHERE session_id = ? AND id = ?", c.SessionID, c.TicketID)
+	_, err = tx.ExecContext(ctx, removeTicketSQL, c.SessionID, c.TicketID)
 	return d, err
 }
