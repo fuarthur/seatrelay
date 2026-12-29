@@ -2,7 +2,8 @@
   "name": "seatrelay-browser-checks",
   "private": true,
   "scripts": {
-    "test": "node --test desk.test.cjs parity.test.cjs"
+    "build": "node build.cjs",
+    "test": "node build.cjs && node --test desk.test.cjs parity.test.cjs site.test.cjs"
   },
   "devDependencies": {
     "axe-core": "4.11.0",

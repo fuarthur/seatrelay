@@ -1,0 +1,133 @@
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
+const { existsSync, readFileSync } = require('node:fs')
+const { createServer } = require('node:http')
+const { extname, join } = require('node:path')
+const { test } = require('node:test')
+const { chromium } = require('playwright')
+const { button, text, audit } = require('./support.cjs')
+
+async function serve(t) {
+  const types = {'.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.wasm': 'application/wasm'}
+  const server = createServer((req, res) => {
+    const match = /^\/seatrelay\/([a-z][\w.-]*)?$/.exec(req.url)
+    if (!match || req.method !== 'GET') return res.writeHead(404).end()
+    const file = match[1] || 'index.html'
+    const path = join(__dirname, '..', 'dist', file)
+    if (!existsSync(path)) return res.writeHead(404).end()
+    res.writeHead(200, {'Content-Type': types[extname(file)] || 'text/plain'})
+    res.end(readFileSync(path))
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  return 'http://127.0.0.1:' + server.address().port + '/seatrelay/'
+}
+
+async function cancel(page, label) {
+  await button(page, label).click()
+  await button(page, 'Cancel ticket').click()
+}
+
+async function joinAs(page, name) {
+  await page.getByLabel('Your alias').fill(name)
+  await page.getByLabel('Your alias').press('Enter')
+}
+
+test('the published build supports independent tabs, handoffs and retry without an API', async t => {
+  const root = await serve(t)
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  t.after(() => browser.close())
+  const context = await browser.newContext()
+  context.setDefaultTimeout(6000)
+  const errors = []
+  const requests = []
+  context.on('weberror', error => errors.push(error.error().message))
+  await context.route('**/*', async route => {
+    const request = route.request()
+    if (request.url().startsWith(root) && request.method() === 'GET') {
+      requests.push(request.url().slice(root.length))
+      return route.continue()
+    }
+    errors.push(request.url())
+    await route.abort()
+  })
+  const main = await context.newPage()
+  const second = await context.newPage()
+  const inspect = main.locator('#inspect')
+  for (const [page, width] of [[main, 1280], [second, 320]]) {
+    await page.setViewportSize({width, height: 840})
+    await page.goto(root)
+    await text(page, 'Indigo gets the next seat that opens.')
+    assert.equal(await page.getByRole('link', {name: 'Source on GitHub'}).getAttribute('href'), 'https://github.com/fuarthur/seatrelay')
+    await audit(page)
+  }
+  assert.ok(requests.includes('sql-wasm.wasm'))
+  const downloaded = requests.length
+  await context.setOffline(true)
+
+  await button(main, 'Simulate a lost reply').click()
+  await text(main, 'No reply for Clover')
+  assert.ok(await button(main, 'Leave line for Clover').isDisabled())
+  assert.equal(await button(second, 'Leave line for Clover').count(), 0)
+  await inspect.locator('summary').click()
+  const key = await inspect.locator('#request-key').innerText()
+  assert.ok(key.length > 0)
+  await audit(main)
+  await button(main, 'Retry the same request').click()
+  await text(main, 'One ticket issued in 2 attempts')
+  assert.equal(await inspect.locator('#request-key').innerText(), key)
+  const receipt = await inspect.locator('#decision').innerText()
+  assert.match(receipt, /#006.*Clover joined the waitlist/)
+  assert.deepEqual(await main.locator('#waiting strong').allTextContents(), ['Indigo','Reed','Clover'])
+  for (const name of ['Finch', 'Maple', 'Rowan']) await cancel(main, 'Release seat for ' + name)
+  assert.deepEqual(await main.locator('#seated strong').allTextContents(), ['Indigo','Reed','Clover'])
+  assert.match(await inspect.locator('#current-ticket').innerText(), /#006.*seated/)
+  await cancel(main, 'Release seat for Clover')
+  await joinAs(main, 'CLOVER')
+  await button(main, 'Replay receipt').click()
+  assert.equal(await inspect.locator('#decision').innerText(), receipt)
+  assert.match(await inspect.locator('#current-ticket').innerText(), /#006 is closed.*CLOVER holds #007/)
+  assert.deepEqual(await main.locator('#seated strong').allTextContents(), ['Indigo','Reed','CLOVER'])
+  assert.equal(await main.locator('#waiting strong').count(), 0)
+  await audit(main)
+
+  await joinAs(second, 'Clover')
+  await joinAs(second, 'clover')
+  await text(second, 'This alias already has a ticket. Choose another alias.')
+  await button(second, 'Simulate a lost reply').click()
+  await text(second, 'No reply for Clover2')
+  await button(second, 'Retry the same request').click()
+  await second.locator('#inspect summary').click()
+  await audit(second)
+  await button(second, 'New session').click()
+  await second.getByLabel('Topic').fill('X'.repeat(80))
+  await second.getByLabel('Seats', {exact: true}).fill('1')
+  await button(second, 'Open session').click()
+  await joinAs(second, '4bad')
+  await text(second, 'Start with a letter. Use up to 24 English letters, numbers, hyphens or underscores.')
+  await joinAs(second, 'Y'.repeat(24))
+  await joinAs(second, 'Z'.repeat(24))
+  await audit(second)
+  await second.getByLabel('Switch session').selectOption('1')
+  await button(second, 'Replay receipt').click()
+  await text(second, 'One ticket issued in 3 attempts')
+  await button(second, 'Reset demo').click()
+  await button(second, 'Simulate a lost reply').click()
+  await button(second, 'Reset demo').click()
+  await button(second, 'Release seat for Finch').waitFor()
+  assert.equal(await button(second, 'Leave line for Clover').count(), 0)
+  assert.equal(await second.getByRole('combobox', {name: 'Switch session'}).count(), 0)
+  assert.equal(await second.locator('#picker option').count(), 1)
+  assert.equal(await button(main, 'Release seat for CLOVER').count(), 1)
+  assert.equal(requests.length, downloaded)
+  assert.deepEqual(errors, [])
+  await context.setOffline(false)
+  await main.reload()
+  await button(main, 'Release seat for Finch').waitFor()
+  await second.route('**/sql-wasm.wasm', route => route.abort())
+  await second.reload()
+  await text(second, 'Could not open the queue')
+  await second.unroute('**/sql-wasm.wasm')
+  await button(second, 'Reload').click()
+  await button(second, 'Release seat for Finch').waitFor()
+})
